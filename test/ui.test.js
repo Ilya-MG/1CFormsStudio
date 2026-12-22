@@ -1,6 +1,6 @@
 /* Scenario test in real Chromium: the webview scripts against a mock host that applies the core's
  * text edits to a document buffer exactly as extension.js does. */
-const fs = require('fs'), assert = require('assert');
+const fs = require('fs'), os = require('os'), path = require('path'), { pathToFileURL } = require('url'), assert = require('assert');
 const { chromium } = require('playwright');
 const { page } = require('./harness');
 
@@ -17,8 +17,9 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   p.on('pageerror', (e) => errs.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   await p.addInitScript(() => { document.addEventListener('securitypolicyviolation', (e) => { (window.__csp = window.__csp || []).push(e.violatedDirective + ' ← ' + e.blockedURI); }); });
-  fs.writeFileSync('/tmp/ui-test.html', page({}));
-  await p.goto('file:///tmp/ui-test.html');
+  const htmlPath = path.join(os.tmpdir(), 'onec-forms-studio-ui-test.html');
+  fs.writeFileSync(htmlPath, page({}));
+  await p.goto(pathToFileURL(htmlPath).href);
   await p.waitForSelector('.tree .row[data-id]');
   await p.waitForFunction(() => document.querySelector('.chip.off') === null || /Словарь: \d/.test(document.body.textContent));
   const settle = () => p.waitForFunction(() => !window.__studio.S.busy);
@@ -182,5 +183,6 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   assert.deepStrictEqual(errs, [], 'ошибки консоли: ' + errs.join('\n'));
   ok('в консоли webview нет ошибок');
   await b.close();
+  fs.rmSync(htmlPath, { force: true });
   console.log('UI PASSED');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

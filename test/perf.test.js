@@ -1,6 +1,6 @@
 /* Responsiveness on a large form (≈1500 elements). Budgets are generous: they catch a regression to the
  * old behaviour (≈1.2 s per edit), not machine noise. */
-const fs = require('fs'), assert = require('assert');
+const fs = require('fs'), os = require('os'), path = require('path'), { pathToFileURL } = require('url'), assert = require('assert');
 const { chromium } = require('playwright');
 const { page } = require('./harness');
 let n = 0; const ok = (t) => console.log('ok', ++n, t);
@@ -8,9 +8,10 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1400, height: 800 } });
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-  fs.writeFileSync('/tmp/perf.html', page({ xmlFile: 'FormHuge.xml', csp: false }));
+  const htmlPath = path.join(os.tmpdir(), 'onec-forms-studio-perf-test.html');
+  fs.writeFileSync(htmlPath, page({ xmlFile: 'FormHuge.xml', csp: false }));
   const t0 = Date.now();
-  await p.goto('file:///tmp/perf.html');
+  await p.goto(pathToFileURL(htmlPath).href);
   await p.waitForSelector('.tree .row[data-id]', { timeout: 60000 });
   const firstRow = Date.now() - t0;
   await p.waitForFunction(() => window.__studio.S.perf.preview > 0, null, { timeout: 60000 });
@@ -96,5 +97,6 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   ok(`поиск по дереву: ${f.rows} строк за ${f.ms} мс`);
   assert.deepStrictEqual(errs, [], errs.join('\n'));
   await b.close();
+  fs.rmSync(htmlPath, { force: true });
   console.log('PERF PASSED');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

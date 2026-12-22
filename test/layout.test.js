@@ -1,5 +1,5 @@
 /* Adaptive layout of the workbench in real Chromium, at the widths VS Code panels really have. */
-const fs = require('fs'), assert = require('assert');
+const fs = require('fs'), os = require('os'), path = require('path'), { pathToFileURL } = require('url'), assert = require('assert');
 const { chromium } = require('playwright');
 const { page } = require('./harness');
 let n = 0; const ok = (t) => console.log('ok', ++n, t);
@@ -11,8 +11,9 @@ const visible = (p, sel) => p.locator(sel).first().isVisible();
   const p = await b.newPage({ viewport: { width: 1400, height: 800 } });
   const errs = [];
   p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-  fs.writeFileSync('/tmp/layout.html', page({}));
-  await p.goto('file:///tmp/layout.html');
+  const htmlPath = path.join(os.tmpdir(), 'onec-forms-studio-layout-test.html');
+  fs.writeFileSync(htmlPath, page({}));
+  await p.goto(pathToFileURL(htmlPath).href);
   await p.waitForSelector('.tree .row[data-id]'); await p.waitForTimeout(500);
   const settle = () => p.waitForTimeout(250);
   const mode = () => p.evaluate(() => document.getElementById('studio').className);
@@ -106,5 +107,6 @@ const visible = (p, sel) => p.locator(sel).first().isVisible();
   assert.deepStrictEqual(errs, [], 'ошибки консоли: ' + errs.join('\n'));
   ok('за всё время переключений в консоли нет ошибок');
   await b.close();
+  fs.rmSync(htmlPath, { force: true });
   console.log('LAYOUT PASSED');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

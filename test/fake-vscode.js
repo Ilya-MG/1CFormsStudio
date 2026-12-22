@@ -65,7 +65,7 @@ const vs = module.exports = {
       const panel = {
         title, column, viewColumn: 2, posted: [], _handlers: [],
         webview: {
-          html: '', cspSource: 'vscode-resource:', asWebviewUri: (u) => ({ toString: () => 'vscode-webview://x' + u.fsPath }),
+          html: '', cspSource: 'vscode-resource:', asWebviewUri: (u) => ({ toString: () => 'vscode-webview://x' + u.fsPath.replace(/\\/g, '/') }),
           postMessage: (m) => { panel.posted.push(m); return Promise.resolve(true); },
           onDidReceiveMessage: (f) => { panel._handlers.push(f); },
         },
