@@ -1,0 +1,95 @@
+{
+  "name": "onec-forms-studio",
+  "displayName": "1C Forms Studio",
+  "description": "Редактор управляемых форм 1С для выгрузки Конфигуратора: превью как в платформе, дерево элементов, палитра свойств, события, добавление и перенос элементов, проверка формы.",
+  "version": "0.5.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "1c",
+    "1с",
+    "bsl",
+    "form",
+    "форма"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "onecFormsStudio.open",
+        "title": "1C Forms Studio: Открыть редактор формы",
+        "icon": "$(layout)"
+      },
+      {
+        "command": "onecFormsStudio.rebuildDictionary",
+        "title": "1C Forms Studio: Перестроить словарь свойств по формам конфигурации"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "onecFormsStudio.open",
+          "when": "resourceFilename == Form.xml",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "onecFormsStudio.open",
+          "when": "resourceFilename == Form.xml",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "1C Forms Studio",
+      "properties": {
+        "onecFormsStudio.dictionarySampleSize": {
+          "type": "number",
+          "default": 1500,
+          "minimum": 50,
+          "description": "Сколько форм конфигурации просматривать при построении словаря свойств (порядок и допустимые значения свойств берутся из них)."
+        },
+        "onecFormsStudio.openIn": {
+          "type": "string",
+          "enum": [
+            "active",
+            "beside"
+          ],
+          "enumDescriptions": [
+            "Вкладкой в основной области редактора, на всю ширину (рядом с вкладкой Form.xml)",
+            "Отдельной колонкой рядом с XML"
+          ],
+          "default": "active",
+          "description": "Где открывать редактор формы."
+        },
+        "onecFormsStudio.maximizeOnOpen": {
+          "type": "boolean",
+          "default": false,
+          "description": "Сразу разворачивать группу редакторов с формой на всё окно (боковые панели скрываются; ещё одно нажатие кнопки ⛶ возвращает всё обратно)."
+        },
+        "onecFormsStudio.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Показывать над процедурами-обработчиками в Module.bsl, какому элементу формы они назначены (клик открывает элемент в редакторе формы)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node test/core.test.js && node test/xmltext.test.js && node test/calltypes.test.js && node test/host.test.js && node test/ui.test.js && node test/rename.test.js && node test/ext.test.js && node test/layout.test.js && node test/perf.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^24.0.0",
+    "playwright": "^1.50.0"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ]
+}
