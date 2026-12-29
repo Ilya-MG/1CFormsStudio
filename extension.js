@@ -15,11 +15,13 @@ const crypto = require('crypto');
 const FormContext = require('./core/form-context.js');
 const Dictionary = require('./lib/dictionary.js');
 const XmlText = require('./media/xmltext.js');
+const FormCheck = require('./lib/formcheck.js');
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const LOAD_DELAY_MS = 250;
 const panels = new Map(); // document uri -> state
 let diagnostics;
+let checkDiagnostics;
 let output; // ExtensionContext is frozen by VS Code: nothing may be attached to it
 
 /* ---------- context of the configuration around the form ---------- */
@@ -207,6 +209,42 @@ async function sendDictionary(state, force) {
   }
 }
 
+/* ---------- metadata types for the hints ---------- */
+
+/* The names of the objects of every configuration in the workspace, as types an attribute can have
+ * ("СправочникСсылка.Контрагенты"). They come from the file names of a Configurator dump: no file is read. */
+async function scanMetadataTypes(roots) {
+  const types = new Set();
+  for (const root of roots) {
+    for (const k of XmlText.META_KINDS) {
+      let entries;
+      try { entries = await fsp.readdir(path.join(root, k.folder), { withFileTypes: true }); } catch { continue; }
+      entries.forEach((e) => {
+        if (!e.isFile() || !e.name.endsWith('.xml')) return;
+        const name = e.name.slice(0, -4);
+        types.add(k.refRu + '.' + name);
+        if (k.objRu) types.add(k.objRu + '.' + name);
+      });
+    }
+  }
+  return Array.from(types).sort((a, b) => a.localeCompare(b, 'ru'));
+}
+async function sendMetadata(state, refresh) {
+  try {
+    if (refresh || !state.metaTypes) {
+      const roots = new Set();
+      const own = Dictionary.configurationRoot(state.doc.uri.fsPath);
+      if (own) roots.add(own);
+      const files = await vscode.workspace.findFiles('**/Configuration.xml', '{**/node_modules/**,**/.git/**}', 20);
+      (files || []).forEach((u) => roots.add(path.dirname(u.fsPath)));
+      state.metaTypes = await scanMetadataTypes(Array.from(roots));
+    }
+    state.panel.webview.postMessage({ type: 'metadata', types: state.metaTypes });
+  } catch (e) {
+    state.output.appendLine('Типы метаданных не прочитаны: ' + (e && e.stack || e));
+  }
+}
+
 /* ---------- document sync ---------- */
 
 /* The configuration around the form is read once per panel (and again on "reload"): resolving it is the slow
@@ -370,6 +408,62 @@ class HandlerLenses {
   }
 }
 
+/* ---------- check of every form of a configuration ---------- */
+
+async function pickRoots() {
+  const active = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri.fsPath;
+  const activeRoot = active ? Dictionary.configurationRoot(active) : null;
+  const found = new Set();
+  if (activeRoot) found.add(activeRoot);
+  const files = await vscode.workspace.findFiles('**/Configuration.xml', '{**/node_modules/**,**/.git/**}', 20);
+  (files || []).forEach((u) => found.add(path.dirname(u.fsPath)));
+  const list = Array.from(found);
+  if (list.length <= 1) return list;
+  const picked = await vscode.window.showQuickPick(
+    list.map((r) => ({ label: path.basename(r), description: r, root: r, picked: activeRoot ? r === activeRoot : true })),
+    { canPickMany: true, title: 'Какие конфигурации проверить?' });
+  return picked ? picked.map((x) => x.root) : [];
+}
+
+function toDiagnostic(p) {
+  const line = Math.max(0, (p.line || 1) - 1);
+  const d = new vscode.Diagnostic(new vscode.Range(new vscode.Position(line, 0), new vscode.Position(line, 400)), p.message,
+    p.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
+  d.source = '1C Forms Studio';
+  d.code = p.code;
+  return d;
+}
+
+async function checkAllForms() {
+  const roots = await pickRoots();
+  if (!roots.length) { vscode.window.showWarningMessage('В рабочей области не найдена конфигурация (Configuration.xml).'); return; }
+  checkDiagnostics.clear();
+  const results = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Проверка форм', cancellable: true }, async (progress, token) => {
+    const all = [];
+    for (const root of roots) {
+      let last = 0;
+      all.push(await FormCheck.checkAll(root, {
+        isCancelled: () => token.isCancellationRequested,
+        onProgress: (n, file) => {
+          if (n - last < 25) return;
+          last = n;
+          progress.report({ message: n + ' форм · ' + path.basename(path.dirname(path.dirname(path.dirname(file)))) });
+        },
+      }));
+      if (token.isCancellationRequested) break;
+    }
+    return all;
+  });
+  results.forEach((r) => r.items.forEach((it) => checkDiagnostics.set(vscode.Uri.file(it.file), it.problems.map(toDiagnostic))));
+  const rel = (f) => { const root = roots.find((r) => f.startsWith(r)); return root ? path.relative(root, f) : f; };
+  output.appendLine('— Проверка форм ' + new Date().toLocaleString() + ' —\n' + FormCheck.report(results, rel));
+  const total = results.reduce((a, r) => ({ forms: a.forms + r.forms, bad: a.bad + r.withProblems, e: a.e + r.errors, w: a.w + r.warnings }), { forms: 0, bad: 0, e: 0, w: 0 });
+  const msg = 'Проверено форм: ' + total.forms + '. ' + (total.bad ? 'С замечаниями: ' + total.bad + ' (ошибок ' + total.e + ', предупреждений ' + total.w + ').' : 'Замечаний нет.');
+  const choice = await vscode.window.showInformationMessage(msg, ...(total.bad ? ['Показать проблемы', 'Журнал'] : ['Журнал']));
+  if (choice === 'Показать проблемы') vscode.commands.executeCommand('workbench.actions.view.problems');
+  else if (choice === 'Журнал') output.show(true);
+}
+
 /* ---------- panel ---------- */
 
 function html(context, webview, nonce) {
@@ -454,8 +548,8 @@ async function openStudio(context, uri, opts) {
   panel.webview.onDidReceiveMessage((msg) => {
     if (!msg) return;
     switch (msg.type) {
-      case 'ready': sendLoad(state); sendDictionary(state, false); break;
-      case 'reload': sendLoad(state, true); break;
+      case 'ready': sendLoad(state); sendDictionary(state, false); sendMetadata(state, false); break;
+      case 'reload': sendLoad(state, true); sendMetadata(state, true); break;
       case 'rebuildDictionary': sendDictionary(state, true); break;
       case 'apply': applyEdits(state, msg); break;
       case 'openHandler': openHandler(state, msg).catch((e) => vscode.window.showErrorMessage(String(e && e.message || e))); break;
@@ -504,6 +598,7 @@ function activate(context) {
 
 function register(context) {
   diagnostics = vscode.languages.createDiagnosticCollection('1c-forms-studio');
+  checkDiagnostics = vscode.languages.createDiagnosticCollection('1c-forms-check');
   const lensEmitter = new vscode.EventEmitter();
   let lensTimer;
   const refreshLenses = (doc) => {
@@ -511,7 +606,10 @@ function register(context) {
     clearTimeout(lensTimer);
     lensTimer = setTimeout(() => lensEmitter.fire(), 400);
   };
-  context.subscriptions.push(lensEmitter,
+  context.subscriptions.push(checkDiagnostics,
+    vscode.commands.registerCommand('onecFormsStudio.checkAllForms', () => checkAllForms().catch((e) => { output.appendLine(String(e && e.stack || e)); vscode.window.showErrorMessage('Проверка форм не выполнена: ' + (e && e.message || e)); })),
+    vscode.commands.registerCommand('onecFormsStudio.clearCheck', () => checkDiagnostics.clear()),
+    lensEmitter,
     vscode.languages.registerCodeLensProvider({ pattern: '**/Ext/Form/Module.bsl' }, new HandlerLenses(lensEmitter)),
     vscode.workspace.onDidChangeTextDocument((e) => refreshLenses(e.document)),
     vscode.workspace.onDidSaveTextDocument(refreshLenses));

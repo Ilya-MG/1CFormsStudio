@@ -30,7 +30,7 @@
   var S = {
     xml: '', version: 0, ctx: {}, eol: '\n', path: '', model: null, outline: [], attrs: [], cmds: [], moveTree: [],
     sel: null, tab: 'elements', collapsed: {}, procs: {}, hasModule: false, error: '', busy: false,
-    problems: [], isExt: false, borrowed: null, extOpen: null, procsLc: {}, procsLoaded: false, mentionsData: null, rows: [], winFirst: -1, winLast: -1, previewDirty: false, firstPaint: false, perf: {}, showService: false, anchor: '', dirty: false, firstLoad: true, req: 0, toastTimer: 0, validateTimer: 0, filter: ''
+    problems: [], metaTypes: [], pathsFor: null, pathsCtx: null, isExt: false, borrowed: null, extOpen: null, procsLc: {}, procsLoaded: false, mentionsData: null, rows: [], winFirst: -1, winLast: -1, previewDirty: false, firstPaint: false, perf: {}, showService: false, anchor: '', dirty: false, firstLoad: true, req: 0, toastTimer: 0, validateTimer: 0, filter: ''
   };
   var D = {}; // dom references
   var panel = null;
@@ -261,6 +261,9 @@
       if (S.mentionsData && S.mentionsData.name === m.name) { S.mentionsData.module = m.hits || []; S.mentionsData.hasModule = !!m.hasModule; renderMentions(); }
     } else if (m.type === 'select') {
       selectByName(m.name, m.kind);
+    } else if (m.type === 'metadata') {
+      S.metaTypes = m.types || [];
+      refreshTypeHints();
     } else if (m.type === 'dictionary') {
       S.dictFiles = m.files || 0;
       if (m.kinds) {
@@ -588,6 +591,8 @@
     D.addPath = h('input', { type: 'text', list: 'dl-paths', spellcheck: 'false' });
     D.addPathLb = h('label', null, 'Путь к данным');
     D.dlPaths = h('datalist', { id: 'dl-paths' });
+    D.dlDataPaths = h('datalist', { id: 'dl-datapaths' });
+    document.body.appendChild(D.dlDataPaths);
     var dlg = h('div', { class: 'adddlg-in' },
       h('label', null, 'Вид'), D.addKind,
       h('label', null, 'Имя'), D.addName,
@@ -622,6 +627,7 @@
     if (canContain('Form', kind)) D.addWhere.appendChild(h('option', { value: 'form' }, 'В конец формы'));
     if (!D.addWhere.children.length) D.addWhere.appendChild(h('option', { value: '' }, 'Сюда добавить нельзя'));
     var isCmd = kind === 'Button';
+    D.addPath.setAttribute('list', 'dl-paths');
     D.addPathLb.textContent = isCmd ? 'Команда' : 'Путь к данным';
     D.addPath.disabled = !(FIELD_KINDS[kind] || isCmd);
     D.addPath.placeholder = isCmd ? 'Form.Command.Имя' : FIELD_KINDS[kind] ? 'Объект.Реквизит' : '—';
@@ -631,7 +637,8 @@
       D.dlPaths.appendChild(h('option', { value: 'Form.StandardCommand.Write' }));
       D.dlPaths.appendChild(h('option', { value: 'Form.StandardCommand.Close' }));
     } else {
-      S.attrs.forEach(function (a) { D.dlPaths.appendChild(h('option', { value: a.name })); });
+      ensurePathHints();
+      D.addPath.setAttribute('list', 'dl-datapaths');
     }
   }
   function doAdd() {
@@ -758,23 +765,23 @@
     D.mTypeLb = h('label', null, 'Тип');
     D.mTypeRow = [D.mTypeLb, D.mType];
     D.mActLb = h('label', null, 'Действие');
-    var types = h('datalist', { id: 'dl-types' }, ['Строка(100)', 'Число(15,2)', 'Булево', 'Дата', 'ДатаВремя', 'ТаблицаЗначений', 'СправочникСсылка.', 'ДокументСсылка.', 'ПеречислениеСсылка.']
-      .map(function (t) { return h('option', { value: t }); }));
+    D.dlTypes = h('datalist', { id: 'dl-types' });
+    var types = D.dlTypes;
+    refreshTypeHints();
     D.memberdlg.appendChild(h('div', { class: 'adddlg-in' },
       h('label', null, 'Имя'), D.mName, D.mTypeLb, D.mType, D.mActLb, D.mAction, h('label', null, 'Заголовок'), D.mTitle, types,
       h('div', { class: 'dlg-a' }, btn('Добавить', '', 'pri', doAddMember), btn('Закрыть', '', '', function () { D.memberdlg.hidden = true; }))));
   }
+  var PRIMITIVE_TYPES = ['Строка(100)', 'Число(15,2)', 'Булево', 'Дата', 'ДатаВремя', 'ТаблицаЗначений', 'ДеревоЗначений', 'СписокЗначений'];
+  function refreshTypeHints() {
+    if (!D.dlTypes) return;
+    D.dlTypes.textContent = '';
+    PRIMITIVE_TYPES.concat(S.metaTypes).forEach(function (v) { D.dlTypes.appendChild(h('option', { value: v })); });
+  }
   var TYPE_RU = { 'ТаблицаЗначений': 'ValueTable', 'ДеревоЗначений': 'ValueTree', 'СписокЗначений': 'ValueList',
     'СправочникСсылка': 'CatalogRef', 'ДокументСсылка': 'DocumentRef', 'ПеречислениеСсылка': 'EnumRef',
     'СправочникОбъект': 'CatalogObject', 'ДокументОбъект': 'DocumentObject', 'ПланВидовХарактеристикСсылка': 'ChartOfCharacteristicTypesRef' };
-  function typeSpelling(t) {
-    // the engine accepts Russian primitives; metadata kinds are spelled in English
-    return String(t || '').split('|').map(function (part) {
-      part = part.trim();
-      var m = /^([\p{L}]+)\.(.+)$/u.exec(part);
-      return m && TYPE_RU[m[1]] ? TYPE_RU[m[1]] + '.' + m[2] : part;
-    }).join('|');
-  }
+  var typeSpelling = X.typeSpelling;
   function openMemberDialog() {
     D.memberdlg.hidden = !D.memberdlg.hidden;
     if (D.memberdlg.hidden) return;
@@ -787,9 +794,7 @@
   }
   function uniqueMember(base) {
     var used = {};
-    S.attrs.forEach(function (a) { used[a.name] = 1; });
-    S.cmds.forEach(function (c) { used[c.name] = 1; });
-    S.outline.forEach(function (e) { used[e.name] = 1; });
+    (S.tab === 'attrs' ? S.attrs : S.cmds).forEach(function (m) { used[m.name] = 1; });
     var n = base, i = 1;
     while (used[n]) n = base + (i++);
     return n;
@@ -838,7 +843,7 @@
     if (!m || m.kind !== 'attr') return;
     var t = String(m.typeName || '');
     var kind = /таблиц|дерево|ValueTable|ValueTree/i.test(t) ? 'Table' : /булево|boolean/i.test(t) ? 'CheckBoxField' : 'InputField';
-    var name = uniqueName((kind === 'Table' ? 'Таблица' : 'Поле') + m.name);
+    var name = uniqueName(m.name); // an item may carry the name of its attribute
     var anchor = S.anchor ? entryByName(S.anchor) : null;
     var mv = anchor ? S.moveTree.filter(function (x) { return x.name === anchor.name; })[0] : null;
     var where = { into: 'Form' };
@@ -965,6 +970,30 @@
     } finally { S.enhancing = false; }
   }
 
+  // ---------- data path hints ----------
+  // The paths a field can be bound to: attributes of the form, the columns of its tables and, below the main
+  // attribute, the attributes and tabular sections of the object it holds (from the descriptor next to the form).
+  function ensurePathHints() {
+    if (S.pathsFor === S.xml && S.pathsCtx === S.ctx) return;
+    S.pathsFor = S.xml; S.pathsCtx = S.ctx;
+    var meta = null;
+    try { meta = S.ctx && S.ctx.objectMeta ? X.objectPaths(S.ctx.objectMeta) : null; } catch (e) { meta = null; }
+    var list = [];
+    try { list = X.dataPaths(X.formAttributes(S.xml), meta); } catch (e) { list = []; }
+    D.dlDataPaths.textContent = '';
+    list.forEach(function (v) { D.dlDataPaths.appendChild(h('option', { value: v })); });
+  }
+  // the panel draws its own inputs: bind the "Путь к данным" one to the list
+  function hintPaths(list) {
+    var rows = list.querySelectorAll('.fp-prop');
+    for (var i = 0; i < rows.length; i++) {
+      var nm = rows[i].querySelector('.fp-prop-name');
+      if (!nm || nm.textContent !== 'Путь к данным') continue;
+      var input = rows[i].querySelector('input[type=text], input:not([type])');
+      if (input && !input.hasAttribute('list')) { ensurePathHints(); input.setAttribute('list', 'dl-datapaths'); }
+    }
+  }
+
   // ---------- properties ----------
   function buildProps() {
     panel = FPR.panel(document, {
@@ -990,7 +1019,7 @@
     });
     D.propsHost.appendChild(panel.element);
     var plist = panel.element.querySelector('.fp-props-list');
-    if (plist && window.MutationObserver) new MutationObserver(function () { enhanceEvents(plist); }).observe(plist, { childList: true });
+    if (plist && window.MutationObserver) new MutationObserver(function () { hintPaths(plist); enhanceEvents(plist); }).observe(plist, { childList: true });
   }
   function openProc(handler, kind, event) {
     if (!handler) return;
@@ -1002,13 +1031,20 @@
     var s = S.sel;
     if (!panel) return;
     if (!s) { panel.show(null); return; }
-    panel.show(s.kind === 'form' ? '' : s.name);
+    panel.show(panelName(s));
+  }
+  // An attribute or a command may share its name with an item: the panel must be told which one is meant.
+  function panelName(s) {
+    if (s.kind === 'form') return '';
+    if (s.kind === 'attr') return 'Attribute:' + s.name;
+    if (s.kind === 'cmd') return 'Command:' + s.name;
+    return s.name;
   }
   function renderProps() {
     if (!panel) return;
     var s = S.sel;
     if (!s) { panel.show(null); return; }
-    panel.show(s.kind === 'form' ? '' : s.name);
+    panel.show(panelName(s));
   }
 
   // ---------- validation ----------

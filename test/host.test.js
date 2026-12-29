@@ -16,6 +16,9 @@ const until = async (f, ms = 4000) => { const t = Date.now(); while (Date.now() 
   fs.mkdirSync(path.join(formDir, 'Form'), { recursive: true });
   fs.writeFileSync(path.join(root, 'Configuration.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><Configuration><Properties><NamePrefix>Расш1_</NamePrefix></Properties></Configuration></MetaDataObject>');
   fs.writeFileSync(path.join(root, 'Documents', 'Заявка.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><Document><Properties><Name>Заявка</Name></Properties></Document></MetaDataObject>');
+  // objects of the configuration: only the file names matter for the hints
+  const meta = (folder, name, dir) => { fs.mkdirSync(path.join(root, folder), { recursive: true }); fs.writeFileSync(path.join(root, folder, name + '.xml'), '<MetaDataObject/>'); if (dir) fs.mkdirSync(path.join(root, folder, name, 'Forms'), { recursive: true }); };
+  meta('Catalogs', 'Контрагенты', true); meta('Enums', 'Состояния'); meta('DefinedTypes', 'Номенклатура'); meta('Tasks', 'Поручение');
   const formFile = path.join(formDir, 'Form.xml');
   fs.copyFileSync(path.join(__dirname, 'FormBig.xml'), formFile);
   const modulePath = path.join(formDir, 'Form', 'Module.bsl');
@@ -47,6 +50,12 @@ const until = async (f, ms = 4000) => { const t = Date.now(); while (Date.now() 
   assert(load.context && typeof load.context === 'object');
   assert.strictEqual(load.context.namePrefix, 'Расш1_', 'префикс расширения из Configuration.xml');
   ok('ready → load с текстом формы, версией, контекстом конфигурации и префиксом расширения');
+  const metaMsg = await until(() => panel.posted.find((m) => m.type === 'metadata'));
+  ['СправочникСсылка.Контрагенты', 'СправочникОбъект.Контрагенты', 'ДокументСсылка.Заявка', 'ДокументОбъект.Заявка', 'ПеречислениеСсылка.Состояния', 'ОпределяемыйТип.Номенклатура', 'ЗадачаСсылка.Поручение']
+    .forEach((x) => assert(metaMsg.types.includes(x), 'нет ' + x + ' среди ' + metaMsg.types.join(',')));
+  assert(!metaMsg.types.some((x) => /ПеречислениеОбъект|ОпределяемыйТипОбъект|\.Forms|Контрагенты\./.test(x)), 'у перечислений и определяемых типов нет объектных типов, папки не считаются');
+  assert.deepStrictEqual(metaMsg.types.slice().sort((a, b) => a.localeCompare(b, 'ru')), metaMsg.types, 'список отсортирован');
+  ok('метаданные: типы ссылок и объектов по именам файлов папок конфигурации (Справочники, Документы, Перечисления, Определяемые типы…)');
   const procs = await until(() => panel.posted.find((m) => m.type === 'procs'));
   assert.deepStrictEqual(procs.procs, ['ПриОткрытии', 'Служебная']); assert.strictEqual(procs.hasModule, true);
   ok('процедуры модуля формы переданы');
@@ -205,6 +214,26 @@ const until = async (f, ms = 4000) => { const t = Date.now(); while (Date.now() 
   assert.strictEqual(vs._log.shown[0].selection.start.line, 1);
   ok('findInModule и openModuleAt: упоминания старого имени в модуле, переход на строку');
   np.dispose();
+
+  // the check of every form of the configuration
+  assert(vs._commands.has('onecFormsStudio.checkAllForms') && vs._commands.has('onecFormsStudio.clearCheck'));
+  vs._found = [vs.Uri.file(path.join(root, 'Configuration.xml'))];
+  vs._pick = 'Показать проблемы'; vs._log.executed.length = 0; vs._log.infos.length = 0;
+  await vs._commands.get('onecFormsStudio.checkAllForms')();
+  const checked = [...vs._log.diagnostics.keys()].filter((k) => /Form\.xml$/.test(k) && k !== formFile);
+  assert(checked.length >= 1, 'диагностики по файлам форм: ' + checked.length + ' | предупреждения: ' + vs._log.warnings.slice(-3).join(' ; ') + ' | журнал: ' + vs._log.output.slice(-3).join(' ; ') + ' | ключи: ' + [...vs._log.diagnostics.keys()].join(','));
+  assert(vs._log.infos.some((m) => /Проверено форм: \d+/.test(m)), vs._log.infos.join(' | '));
+  assert(vs._log.output.some((l) => /Проверка форм/.test(l) && /Форм проверено/.test(l)));
+  assert(vs._log.executed.includes('workbench.actions.view.problems'), 'кнопка «Показать проблемы» открывает панель');
+  const anyDiag = vs._log.diagnostics.get(checked[0])[0];
+  assert(anyDiag.source === '1C Forms Studio' && anyDiag.range.start.line >= 0 && anyDiag.message);
+  await vs._commands.get('onecFormsStudio.clearCheck')();
+  assert(![...vs._log.diagnostics.keys()].some((k) => k !== formFile && /Form\.xml$/.test(k) && vs._log.diagnostics.get(k) && vs._log.diagnostics.get(k).length), 'результаты проверки сняты');
+  ok('проверка всех форм: прогресс, диагностики по файлам, сводка в журнале, кнопка «Показать проблемы», снятие результатов');
+  vs._found = []; vs._pick = undefined; vs._log.warnings.length = 0;
+  await vs._commands.get('onecFormsStudio.checkAllForms')();
+  assert(vs._log.warnings.some((w) => /не найдена конфигурация/.test(w)));
+  ok('без конфигурации в рабочей области — понятное сообщение');
 
   // not a form
   const other = path.join(root, 'x.xml'); fs.writeFileSync(other, '<a/>');

@@ -1,8 +1,8 @@
 /* Scenario test in real Chromium: the webview scripts against a mock host that applies the core's
  * text edits to a document buffer exactly as extension.js does. */
-const fs = require('fs'), os = require('os'), path = require('path'), { pathToFileURL } = require('url'), assert = require('assert');
+const fs = require('fs'), assert = require('assert');
 const { chromium } = require('playwright');
-const { page } = require('./harness');
+const { tempPage } = require('./harness');
 
 const row = (name) => `.tree .row[data-id]:has(> .nm:text-is("${name}"))`;
 const names = (p) => p.$$eval('.tree .row[data-id] > .nm', (els) => els.map((e) => e.textContent));
@@ -17,9 +17,7 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   p.on('pageerror', (e) => errs.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   await p.addInitScript(() => { document.addEventListener('securitypolicyviolation', (e) => { (window.__csp = window.__csp || []).push(e.violatedDirective + ' ← ' + e.blockedURI); }); });
-  const htmlPath = path.join(os.tmpdir(), 'onec-forms-studio-ui-test.html');
-  fs.writeFileSync(htmlPath, page({}));
-  await p.goto(pathToFileURL(htmlPath).href);
+  await p.goto(tempPage('ui-test.html', {}));
   await p.waitForSelector('.tree .row[data-id]');
   await p.waitForFunction(() => document.querySelector('.chip.off') === null || /Словарь: \d/.test(document.body.textContent));
   const settle = () => p.waitForFunction(() => !window.__studio.S.busy);
@@ -134,8 +132,14 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   ok('добавление реквизита «Строка(200)»');
   await p.click('.toolbar:not([hidden]) button[title^="Создать элемент"]'); await settle();
   d = await doc(p);
-  assert(/name="ПолеКомментарий"/.test(d) && /<DataPath>Комментарий<\/DataPath>/.test(d));
-  assert((await names(p)).includes('ПолеКомментарий'));
+  assert(/<InputField name="Комментарий" id="\d+">/.test(d) && /<DataPath>Комментарий<\/DataPath>/.test(d), 'поле названо как реквизит');
+  assert(/<Attribute name="Комментарий"/.test(d));
+  assert((await names(p)).includes('Комментарий'));
+  // the attribute and the field share a name: each selection shows its own properties
+  assert.match(await p.locator('.fp-props-title').textContent(), /Комментарий · InputField/);
+  await p.click('.tab[data-tab=attrs]'); await p.click('.tree .row:has(> .nm:text-is("Комментарий"))');
+  await p.waitForFunction(() => /Комментарий · Attribute/.test(document.querySelector('.fp-props-title').textContent));
+  assert.strictEqual(await p.locator('.fp-prop-name:text-is("Путь к данным")').count(), 0, 'у реквизита нет пути к данным — это свойства реквизита, а не поля');
   ok('«Разместить на форме» создаёт поле с путём к данным');
   await p.click('.tab[data-tab=attrs]');
   await p.click('.tree .row:has(> .nm:text-is("Товары"))');
@@ -183,6 +187,5 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   assert.deepStrictEqual(errs, [], 'ошибки консоли: ' + errs.join('\n'));
   ok('в консоли webview нет ошибок');
   await b.close();
-  fs.rmSync(htmlPath, { force: true });
   console.log('UI PASSED');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

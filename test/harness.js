@@ -3,7 +3,9 @@
 const fs = require('fs'), path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const Dictionary = require('../lib/dictionary.js');
-const url = (p) => 'file://' + p.replace(/\\/g, '/');
+const os = require('os');
+const { pathToFileURL } = require('url');
+const url = (p) => pathToFileURL(p).href;
 
 const THEMES = {
   dark: { '--vscode-editor-background': '#1e1e1e', '--vscode-foreground': '#cccccc', '--vscode-descriptionForeground': '#9d9d9d',
@@ -78,4 +80,10 @@ ${scripts}
 <script${N} src="${url(ROOT + '/media/xmltext.js')}"></script>
 <script${N} src="${url(ROOT + '/media/studio.js')}"></script></body></html>`;
 }
-module.exports = { page, ROOT };
+/* The page written to the temp folder; returns its file URL (works on Windows as well as on Linux). */
+function tempPage(name, options) {
+  const file = path.join(os.tmpdir(), 'onec-forms-studio-' + name);
+  fs.writeFileSync(file, page(options));
+  return pathToFileURL(file).href;
+}
+module.exports = { page, tempPage, ROOT };

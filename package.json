@@ -2,8 +2,7 @@
   "name": "onec-forms-studio",
   "displayName": "1C Forms Studio",
   "description": "Редактор управляемых форм 1С для выгрузки Конфигуратора: превью как в платформе, дерево элементов, палитра свойств, события, добавление и перенос элементов, проверка формы.",
-  "version": "0.5.0",
-  "author": "Ilya-MG",
+  "version": "0.6.0",
   "publisher": "Ilya-MG",
   "license": "MIT",
   "engines": {
@@ -30,6 +29,14 @@
       {
         "command": "onecFormsStudio.rebuildDictionary",
         "title": "1C Forms Studio: Перестроить словарь свойств по формам конфигурации"
+      },
+      {
+        "command": "onecFormsStudio.checkAllForms",
+        "title": "1C Forms Studio: Проверить все формы конфигурации"
+      },
+      {
+        "command": "onecFormsStudio.clearCheck",
+        "title": "1C Forms Studio: Снять результаты проверки форм"
       }
     ],
     "menus": {
@@ -84,7 +91,7 @@
     }
   },
   "scripts": {
-    "test": "node test/core.test.js && node test/xmltext.test.js && node test/calltypes.test.js && node test/host.test.js && node test/ui.test.js && node test/rename.test.js && node test/ext.test.js && node test/layout.test.js && node test/perf.test.js"
+    "test": "node test/core.test.js && node test/names.test.js && node test/xmltext.test.js && node test/calltypes.test.js && node test/check.test.js && node test/host.test.js && node test/ui.test.js && node test/rename.test.js && node test/ext.test.js && node test/hints.test.js && node test/layout.test.js && node test/perf.test.js"
   },
   "devDependencies": {
     "jsdom": "^24.0.0",
@@ -92,5 +99,6 @@
   },
   "activationEvents": [
     "onStartupFinished"
-  ]
+  ],
+  "author": "Ilya-MG"
 }

@@ -11,6 +11,7 @@
   var TOKEN = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(\/?)([A-Za-z_][\w.:-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/g;
   var NAME_RE = /^[\p{L}_][\p{L}\p{N}_]*$/u;
   /* Service nodes that carry the name of their element as a prefix. */
+  var SPACE_OF = { Attributes: 'attr', Commands: 'cmd', BaseForm: 'base' };
   var COMPANIONS = { ContextMenu: 1, ExtendedTooltip: 1, AutoCommandBar: 1, SearchStringAddition: 1, ViewStatusAddition: 1, SearchControlAddition: 1 };
 
   function parseTree(xml) {
@@ -27,6 +28,8 @@
         tag: m[2], start: m.index, attrsStart: m.index + 1 + m[2].length, attrs: m[3],
         openEnd: m.index + m[0].length, self: !!m[4], parent: stack[stack.length - 1] || null, kids: [], closeStart: -1, end: -1
       };
+      // names live in three spaces: items (with service nodes), attributes (with columns), commands
+      node.space = !node.parent ? 'item' : node.parent === rootNode ? (SPACE_OF[node.tag] || 'item') : node.parent.space;
       if (node.parent) node.parent.kids.push(node); else if (!rootNode) rootNode = node;
       nodes.push(node);
       if (node.self) { node.closeStart = node.openEnd; node.end = node.openEnd; } else stack.push(node);
@@ -60,10 +63,10 @@
     return edits.slice().sort(function (a, b) { return b.start - a.start; })
       .reduce(function (acc, e) { return acc.slice(0, e.start) + e.text + acc.slice(e.end); }, xml);
   }
-  function names(tree) {
+  function names(tree, space) {
     var map = Object.create(null);
     tree.nodes.forEach(function (n) {
-      if (n.inBase) return;
+      if (n.inBase || n.space !== space) return;
       var nm = attrValue(n, 'name');
       if (nm != null && attr(n, 'id')) map[nm] = (map[nm] || 0) + 1;
     });
@@ -87,9 +90,10 @@
   function refuseBorrowed(set, name, what) {
     if (set[name]) throw new Error(what + ' «' + name + '» заимствован из основной формы — в расширении его нельзя переименовать.');
   }
-  function checkName(newName, taken, releasing) {
+  var SPACE_RU = { item: 'элемент', attr: 'реквизит или колонка', cmd: 'команда' };
+  function checkName(newName, taken, releasing, space) {
     if (!NAME_RE.test(newName)) throw new Error('Имя «' + newName + '» не годится: нужны буквы, цифры и «_», не с цифры.');
-    if (taken[newName] && !(releasing && releasing[newName])) throw new Error('В форме уже есть «' + newName + '» (элемент, реквизит, команда или колонка).');
+    if (taken[newName] && !(releasing && releasing[newName])) throw new Error('В форме уже есть ' + SPACE_RU[space || 'item'] + ' «' + newName + '».');
   }
   function one(cands, what, name) {
     if (cands.length !== 1) throw new Error('Не удалось однозначно найти ' + what + ' «' + name + '» в XML' + (cands.length ? ' (' + cands.length + ' совпадения).' : '.'));
@@ -108,14 +112,14 @@
     if (opts.line) { var byLine = cands.filter(function (n) { return lineOf(n.start) === opts.line; }); if (byLine.length) cands = byLine; }
     var node = one(cands, 'элемент', opts.name);
     refuseBorrowed(borrowedOf(tree).items, opts.name, 'Элемент');
-    var taken = names(tree), releasing = Object.create(null), edits = [], renamed = [];
+    var taken = names(tree, 'item'), releasing = Object.create(null), edits = [], renamed = [];
     var plan = [{ node: node, from: opts.name, to: opts.newName }];
     node.kids.forEach(function (k) {
       var kn = attrValue(k, 'name');
       if (kn && COMPANIONS[k.tag] && kn.indexOf(opts.name) === 0) plan.push({ node: k, from: kn, to: opts.newName + kn.slice(opts.name.length), companion: true });
     });
     plan.forEach(function (p) { releasing[p.from] = 1; });
-    plan.forEach(function (p) { checkName(p.to, taken, releasing); });
+    plan.forEach(function (p) { checkName(p.to, taken, releasing, 'item'); });
     plan.forEach(function (p) {
       var a = attr(p.node, 'name');
       edits.push({ start: a.start, end: a.end, text: p.to });
@@ -137,9 +141,9 @@
     var tree = parseTree(xml);
     var node = one(tree.nodes.filter(function (n) { return !n.inBase && n.tag === 'Attribute' && n.parent && n.parent.tag === 'Attributes' && attrValue(n, 'name') === opts.name; }), 'реквизит', opts.name);
     refuseBorrowed(borrowedOf(tree).attrs, opts.name, 'Реквизит');
-    var taken = names(tree);
+    var taken = names(tree, 'attr');
     var rel = Object.create(null); rel[opts.name] = 1;
-    checkName(opts.newName, taken, rel);
+    checkName(opts.newName, taken, rel, 'attr');
     var a = attr(node, 'name');
     var edits = [{ start: a.start, end: a.end, text: opts.newName }];
     var refs = 0;
@@ -160,9 +164,9 @@
     var tree = parseTree(xml);
     var node = one(tree.nodes.filter(function (n) { return !n.inBase && n.tag === 'Command' && n.parent && n.parent.tag === 'Commands' && attrValue(n, 'name') === opts.name; }), 'команду', opts.name);
     refuseBorrowed(borrowedOf(tree).commands, opts.name, 'Команда');
-    var taken = names(tree);
+    var taken = names(tree, 'cmd');
     var rel = Object.create(null); rel[opts.name] = 1;
-    checkName(opts.newName, taken, rel);
+    checkName(opts.newName, taken, rel, 'cmd');
     var a = attr(node, 'name');
     var edits = [{ start: a.start, end: a.end, text: opts.newName }];
     var refs = 0, full = 'Form.Command.' + opts.name;
@@ -321,6 +325,101 @@
     return created.slice(0, pos) + ' callType="' + o.callType + '"' + created.slice(pos);
   }
 
+  /* ---------- metadata: types of attributes and data paths ---------- */
+
+  // folder of a Configurator dump, the type of a reference to its objects and of the object itself (Russian name, XML name)
+  var META_KINDS = [
+    { folder: 'Catalogs', refRu: 'СправочникСсылка', ref: 'CatalogRef', objRu: 'СправочникОбъект', obj: 'CatalogObject', kind: 'Catalog' },
+    { folder: 'Documents', refRu: 'ДокументСсылка', ref: 'DocumentRef', objRu: 'ДокументОбъект', obj: 'DocumentObject', kind: 'Document' },
+    { folder: 'Enums', refRu: 'ПеречислениеСсылка', ref: 'EnumRef', kind: 'Enum' },
+    { folder: 'ChartsOfCharacteristicTypes', refRu: 'ПланВидовХарактеристикСсылка', ref: 'ChartOfCharacteristicTypesRef', objRu: 'ПланВидовХарактеристикОбъект', obj: 'ChartOfCharacteristicTypesObject', kind: 'ChartOfCharacteristicTypes' },
+    { folder: 'ChartsOfAccounts', refRu: 'ПланСчетовСсылка', ref: 'ChartOfAccountsRef', objRu: 'ПланСчетовОбъект', obj: 'ChartOfAccountsObject', kind: 'ChartOfAccounts' },
+    { folder: 'ChartsOfCalculationTypes', refRu: 'ПланВидовРасчетаСсылка', ref: 'ChartOfCalculationTypesRef', objRu: 'ПланВидовРасчетаОбъект', obj: 'ChartOfCalculationTypesObject', kind: 'ChartOfCalculationTypes' },
+    { folder: 'ExchangePlans', refRu: 'ПланОбменаСсылка', ref: 'ExchangePlanRef', objRu: 'ПланОбменаОбъект', obj: 'ExchangePlanObject', kind: 'ExchangePlan' },
+    { folder: 'BusinessProcesses', refRu: 'БизнесПроцессСсылка', ref: 'BusinessProcessRef', objRu: 'БизнесПроцессОбъект', obj: 'BusinessProcessObject', kind: 'BusinessProcess' },
+    { folder: 'Tasks', refRu: 'ЗадачаСсылка', ref: 'TaskRef', objRu: 'ЗадачаОбъект', obj: 'TaskObject', kind: 'Task' },
+    { folder: 'DefinedTypes', refRu: 'ОпределяемыйТип', ref: 'DefinedType', kind: 'DefinedType' }
+  ];
+  // "СправочникСсылка.Контрагенты|ТаблицаЗначений" -> what the form editor accepts
+  var TYPE_WORDS = { 'ТаблицаЗначений': 'ValueTable', 'ДеревоЗначений': 'ValueTree', 'СписокЗначений': 'ValueList' };
+  function typeSpelling(t) {
+    var map = {};
+    META_KINDS.forEach(function (k) { map[k.refRu] = k.ref; if (k.objRu) map[k.objRu] = k.obj; });
+    return String(t || '').split('|').map(function (part) {
+      part = part.trim();
+      if (TYPE_WORDS[part]) return TYPE_WORDS[part];
+      var m = /^([\p{L}]+)\.(.+)$/u.exec(part);
+      return m && map[m[1]] ? map[m[1]] + '.' + m[2] : part;
+    }).join('|');
+  }
+
+  var STANDARD = {
+    Document: ['Ref', 'DeletionMark', 'Date', 'Number', 'Posted'],
+    Catalog: ['Ref', 'DeletionMark', 'Code', 'Description'],
+    ChartOfCharacteristicTypes: ['Ref', 'DeletionMark', 'Code', 'Description', 'Parent', 'IsFolder', 'ValueType'],
+    ChartOfAccounts: ['Ref', 'DeletionMark', 'Code', 'Description', 'Parent', 'Type', 'OffBalance'],
+    ChartOfCalculationTypes: ['Ref', 'DeletionMark', 'Code', 'Description'],
+    ExchangePlan: ['Ref', 'DeletionMark', 'Code', 'Description', 'ThisNode', 'SentNo', 'ReceivedNo'],
+    BusinessProcess: ['Ref', 'DeletionMark', 'Date', 'Number', 'Started', 'Completed', 'HeadTask'],
+    Task: ['Ref', 'DeletionMark', 'Date', 'Number', 'Description', 'Executed', 'BusinessProcess']
+  };
+  function propName(xml, node) {
+    var props = node.kids.filter(function (k) { return k.tag === 'Properties'; })[0];
+    var nm = props && props.kids.filter(function (k) { return k.tag === 'Name'; })[0];
+    return nm ? text(xml, nm).trim() : '';
+  }
+  // The descriptor of an object (Documents/Заявка.xml): its kind, standard attributes, attributes and tabular sections.
+  function objectPaths(metaXml) {
+    var tree = parseTree(metaXml || ''), root = tree.root;
+    var obj = root && root.kids[0];
+    if (!obj) return null;
+    var kind = obj.tag, standard = (STANDARD[kind] || ['Ref', 'DeletionMark']).slice();
+    var props = obj.kids.filter(function (k) { return k.tag === 'Properties'; })[0];
+    var propText = function (tag) { var n = props && props.kids.filter(function (k) { return k.tag === tag; })[0]; return n ? text(metaXml, n).trim() : ''; };
+    if (kind === 'Catalog') {
+      if (propText('Hierarchical') === 'true') { standard.push('Parent'); if (propText('HierarchyType') === 'HierarchyFoldersAndItems') standard.push('IsFolder'); }
+      var owners = props && props.kids.filter(function (k) { return k.tag === 'Owners'; })[0];
+      if (owners && owners.kids.length) standard.push('Owner');
+    }
+    var out = { kind: kind, name: propName(metaXml, obj), standard: standard, attrs: [], tabular: [] };
+    var child = obj.kids.filter(function (k) { return k.tag === 'ChildObjects'; })[0];
+    (child ? child.kids : []).forEach(function (k) {
+      if (k.tag === 'Attribute') out.attrs.push(propName(metaXml, k));
+      else if (k.tag === 'TabularSection') {
+        var inner = k.kids.filter(function (x) { return x.tag === 'ChildObjects'; })[0];
+        out.tabular.push({ name: propName(metaXml, k), attrs: (inner ? inner.kids : []).filter(function (x) { return x.tag === 'Attribute'; }).map(function (x) { return propName(metaXml, x); }) });
+      }
+    });
+    return out;
+  }
+  // The attributes of a form with their type, main flag and the columns of table attributes.
+  function formAttributes(xml) {
+    var tree = parseTree(xml), out = [];
+    tree.nodes.forEach(function (n) {
+      if (n.inBase || n.tag !== 'Attribute' || !n.parent || n.parent.tag !== 'Attributes') return;
+      var typeNode = n.kids.filter(function (k) { return k.tag === 'Type'; })[0];
+      var t = typeNode ? typeNode.kids.map(function (k) { return text(xml, k).trim(); }).filter(Boolean)[0] || '' : '';
+      var main = n.kids.some(function (k) { return k.tag === 'MainAttribute' && text(xml, k).trim() === 'true'; });
+      var cols = n.kids.filter(function (k) { return k.tag === 'Columns'; })[0];
+      out.push({ name: attrValue(n, 'name'), type: t, main: main, columns: (cols ? cols.kids : []).filter(function (c) { return c.tag === 'Column'; }).map(function (c) { return attrValue(c, 'name'); }) });
+    });
+    return out;
+  }
+  // Everything a DataPath can sensibly be on this form.
+  function dataPaths(attrs, meta) {
+    var out = [], seen = Object.create(null);
+    var add = function (v) { if (v && !seen[v]) { seen[v] = 1; out.push(v); } };
+    attrs.forEach(function (a) {
+      add(a.name);
+      a.columns.forEach(function (c) { add(a.name + '.' + c); });
+      if (a.main && meta) {
+        meta.standard.concat(meta.attrs).forEach(function (f) { add(a.name + '.' + f); });
+        meta.tabular.forEach(function (t) { add(a.name + '.' + t.name); t.attrs.forEach(function (c) { add(a.name + '.' + t.name + '.' + c); }); });
+      }
+    });
+    return out;
+  }
+
   function procedureNames(src) {
     var out = [], re = /^[ \t]*(?:Процедура|Функция|Procedure|Function)[ \t]+([\p{L}_][\p{L}\p{N}_]*)[ \t]*\(/gimu, m;
     while ((m = re.exec(src))) out.push(m[1]);
@@ -331,6 +430,7 @@
     NAME_RE: NAME_RE, parseTree: parseTree, applyEdits: applyEdits, lineIndex: lineIndex,
     renameItem: renameItem, renameAttribute: renameAttribute, renameCommand: renameCommand,
     mentions: mentions, scanHandlers: scanHandlers, procedureNames: procedureNames,
+    META_KINDS: META_KINDS, typeSpelling: typeSpelling, objectPaths: objectPaths, formAttributes: formAttributes, dataPaths: dataPaths,
     isExtensionForm: isExtensionForm, borrowed: borrowed, CALL_TYPES: CALL_TYPES,
     readEventCalls: readEventCalls, readActionCalls: readActionCalls, setEventCall: setEventCall, setActionCall: setActionCall
   };

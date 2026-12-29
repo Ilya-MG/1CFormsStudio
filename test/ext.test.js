@@ -1,7 +1,7 @@
 /* A form of an extension: Before / After / Override for the form, its borrowed items and the actions of its commands. */
-const fs = require('fs'), os = require('os'), path = require('path'), { pathToFileURL } = require('url'), assert = require('assert');
+const fs = require('fs'), assert = require('assert');
 const { chromium } = require('playwright');
-const { page } = require('./harness');
+const { tempPage } = require('./harness');
 const row = (name) => `.tree .row[data-id]:has(> .nm:text-is("${name}"))`;
 const doc = (p) => p.evaluate(() => window.__doc);
 const sent = (p, type) => p.evaluate((t) => window.__sent.filter((m) => m.type === t), type);
@@ -15,9 +15,7 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   await p.addInitScript(() => { document.addEventListener('securitypolicyviolation', (e) => { (window.__csp = window.__csp || []).push(e.violatedDirective); }); });
   const procs = ['Расш1_ПриОткрытииПосле', 'Расш1_НомерПриИзмененииПосле', 'Расш1_ПокупательПриИзмененииПеред', 'Расш1_СформироватьОтчетПеред', 'Расш1_РасшПолеПриИзменении', 'Расш1_РасшКомандаВыполнить'];
-  const htmlPath = path.join(os.tmpdir(), 'onec-forms-studio-ext-test.html');
-  fs.writeFileSync(htmlPath, page({ xmlFile: 'FormExt.xml', procs, ctx: { namePrefix: 'Расш1_' } }));
-  await p.goto(pathToFileURL(htmlPath).href);
+  await p.goto(tempPage('ext.html', { xmlFile: 'FormExt.xml', procs, ctx: { namePrefix: 'Расш1_' } }));
   await p.waitForSelector('.tree .row[data-id]');
   await p.waitForFunction(() => window.__studio.S.procsLoaded);
   const settle = () => p.waitForFunction(() => !window.__studio.S.busy);
@@ -124,6 +122,5 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   assert.deepStrictEqual(errs, [], errs.join('\n'));
   ok('нарушений CSP и ошибок консоли нет');
   await b.close();
-  fs.rmSync(htmlPath, { force: true });
   console.log('EXT PASSED');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

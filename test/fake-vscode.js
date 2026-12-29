@@ -33,7 +33,8 @@ const vs = module.exports = {
   EndOfLine: { LF: 1, CRLF: 2 }, ViewColumn: { Active: -1, One: 1, Beside: -2 }, TextEditorRevealType: { InCenter: 2, InCenterIfOutsideViewport: 3 },
   DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
   Diagnostic: class { constructor(range, message, severity) { this.range = range; this.message = message; this.severity = severity; } },
-  _log: { shown: [], warnings: [], infos: [], diagnostics: new Map(), executed: [], panels: [], revealed: [] },
+  ProgressLocation: { Notification: 15 },
+  _log: { output: [], quickPicks: [], shown: [], warnings: [], infos: [], diagnostics: new Map(), executed: [], panels: [], revealed: [] },
   _docs: new Map(), _changeListeners: [], _saveListeners: [], _commands: new Map(),
   workspace: {
     get textDocuments() { return [...vs._docs.values()]; },
@@ -50,13 +51,16 @@ const vs = module.exports = {
       return true;
     },
     _config: {},
+    findFiles: async () => vs._found || [],
     getConfiguration: () => ({ get: (k, def) => (k in vs.workspace._config ? vs.workspace._config[k] : def) }),
     onDidChangeTextDocument: (f) => { vs._changeListeners.push(f); return { dispose() { vs._changeListeners.splice(vs._changeListeners.indexOf(f), 1); } }; },
     onDidSaveTextDocument: (f) => { vs._saveListeners.push(f); return { dispose() {} }; },
   },
   window: {
-    createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
-    showWarningMessage: (m) => vs._log.warnings.push(m), showInformationMessage: (m) => vs._log.infos.push(m),
+    createOutputChannel: () => ({ appendLine(l) { vs._log.output.push(l); }, show() { vs._log.outputShown = true; }, dispose() {} }),
+    withProgress: async (opts, task) => task({ report() {} }, { isCancellationRequested: false }),
+    showQuickPick: async (items) => { vs._log.quickPicks.push(items); return vs._quickPick ? vs._quickPick(items) : undefined; },
+    showWarningMessage: (m) => vs._log.warnings.push(m), showInformationMessage: (m) => { vs._log.infos.push(m); return Promise.resolve(vs._pick); },
     showErrorMessage: (m) => vs._log.warnings.push('ERR ' + m),
     showTextDocument: async (doc, opts) => { const ed = { document: doc, opts, selection: null, revealRange(r) { vs._log.revealed.push(r); } }; vs._log.shown.push(ed); return ed; },
     activeTextEditor: null,
@@ -65,7 +69,7 @@ const vs = module.exports = {
       const panel = {
         title, column, viewColumn: 2, posted: [], _handlers: [],
         webview: {
-          html: '', cspSource: 'vscode-resource:', asWebviewUri: (u) => ({ toString: () => 'vscode-webview://x' + u.fsPath.replace(/\\/g, '/') }),
+          html: '', cspSource: 'vscode-resource:', asWebviewUri: (u) => ({ toString: () => 'vscode-webview://x' + u.fsPath.split(path.sep).join('/') }),
           postMessage: (m) => { panel.posted.push(m); return Promise.resolve(true); },
           onDidReceiveMessage: (f) => { panel._handlers.push(f); },
         },
@@ -76,6 +80,6 @@ const vs = module.exports = {
       return panel;
     },
   },
-  languages: { _lens: [], registerCodeLensProvider: (sel, p) => { vs.languages._lens.push({ sel, p }); return { dispose() {} }; }, createDiagnosticCollection: () => ({ set: (u, d) => vs._log.diagnostics.set(u.fsPath, d), delete: (u) => vs._log.diagnostics.delete(u.fsPath), dispose() {} }) },
+  languages: { _lens: [], registerCodeLensProvider: (sel, p) => { vs.languages._lens.push({ sel, p }); return { dispose() {} }; }, createDiagnosticCollection: () => { const mine = new Set(); return { set: (u, d) => { mine.add(u.fsPath); vs._log.diagnostics.set(u.fsPath, d); }, delete: (u) => { mine.delete(u.fsPath); vs._log.diagnostics.delete(u.fsPath); }, clear: () => { mine.forEach((k) => vs._log.diagnostics.delete(k)); mine.clear(); }, dispose() {} }; } },
   commands: { registerCommand: (n, f) => { vs._commands.set(n, f); return { dispose() {} }; }, executeCommand: async (n) => { vs._log.executed.push(n); } },
 };

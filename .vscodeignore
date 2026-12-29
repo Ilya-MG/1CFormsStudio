@@ -3,4 +3,7 @@ scripts/**
 node_modules/**
 *.vsix
 .gitignore
-.superpowers/**
+docs/**
+.github/**
+.gitattributes
+package-lock.json

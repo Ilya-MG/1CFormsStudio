@@ -44,11 +44,20 @@ ok('renameItem: файл меняется только в местах имён'
 // ---- validation
 assert.throws(() => X.renameItem(big, { name: 'Номер', newName: 'Дата' }), /уже есть/);
 assert.throws(() => X.renameItem(big, { name: 'Номер', newName: '1abc' }), /не годится/);
-assert.throws(() => X.renameItem(big, { name: 'Номер', newName: 'Товары' }), /уже есть/, 'имя реквизита занято');
+// an item may carry the name of an attribute or of a command: those are other spaces
+const asAttr = X.renameItem(big, { name: 'ТаблицаТовары', newName: 'Товары' });
+assert(asAttr.xml.includes('<Table name="Товары"') && asAttr.xml.includes('<Attribute name="Товары"'), 'таблица названа как реквизит');
+assert.strictEqual(errorsOf(asAttr.xml), errorsOf(big)); assert(parses(asAttr.xml));
+assert(X.renameItem(big, { name: 'КнопкаОтчет', newName: 'СформироватьОтчет' }).xml.includes('<Button name="СформироватьОтчет"'), 'кнопка названа как команда');
+assert(X.renameAttribute(big, { name: 'Товары', newName: 'Номер' }).xml.includes('<Attribute name="Номер"'), 'реквизит назван как элемент');
+assert(X.renameCommand(big, { name: 'СформироватьОтчет', newName: 'КнопкаОтчет' }).xml.includes('<Command name="КнопкаОтчет"'), 'команда названа как кнопка');
+assert.throws(() => X.renameAttribute(big, { name: 'Товары', newName: 'Объект' }), /реквизит/, 'а среди реквизитов имя занято');
+const extForm = fs.readFileSync(path.join(__dirname, 'FormExt.xml'), 'utf8');
+assert.throws(() => X.renameCommand(extForm, { name: 'РасшКоманда', newName: 'СформироватьОтчет' }), /команда «СформироватьОтчет»/, 'среди команд имя занято');
 assert.throws(() => X.renameItem(big, { name: 'НетТакого', newName: 'Х' }), /Не удалось/);
 assert.throws(() => X.renameItem(big, { name: 'Номер', newName: 'Номер Два' }), /не годится/);
 assert.doesNotThrow(() => X.renameItem(big, { name: 'Номер', newName: 'Номер' }), 'то же имя — не конфликт');
-ok('renameItem: отказы на занятое имя, недопустимое имя и отсутствующий элемент');
+ok('renameItem: отказы на занятое в своём пространстве имя, недопустимое имя и отсутствующий элемент; совпадение с реквизитом или командой допустимо');
 
 // ---- rename attribute: paths follow, columns and other names do not
 r = X.renameAttribute(big, { name: 'Товары', newName: 'Позиции' });
@@ -128,6 +137,60 @@ const tRename = Date.now() - t; t = Date.now();
 const hh = X.scanHandlers(huge); const tScan = Date.now() - t;
 assert(tRename < 400 && tScan < 400 && hh.length === 60 * 4, `rename ${tRename} мс, scan ${tScan} мс, обработчиков ${hh.length}`);
 ok(`форма на 1500 элементов: переименование ${tRename} мс, разбор обработчиков ${tScan} мс (${hh.length})`);
+
+
+// ---- metadata: object descriptor, form attributes, data paths, type spelling
+const doc = `<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+\t<Document uuid="1">
+\t\t<Properties><Name>Заявка</Name><Synonym/></Properties>
+\t\t<ChildObjects>
+\t\t\t<Attribute uuid="2"><Properties><Name>Контрагент</Name><Type><v8:Type>cfg:CatalogRef.Контрагенты</v8:Type></Type></Properties></Attribute>
+\t\t\t<Attribute uuid="3"><Properties><Name>Сумма</Name></Properties></Attribute>
+\t\t\t<TabularSection uuid="4">
+\t\t\t\t<Properties><Name>Товары</Name></Properties>
+\t\t\t\t<ChildObjects>
+\t\t\t\t\t<Attribute uuid="5"><Properties><Name>Номенклатура</Name></Properties></Attribute>
+\t\t\t\t\t<Attribute uuid="6"><Properties><Name>Количество</Name></Properties></Attribute>
+\t\t\t\t</ChildObjects>
+\t\t\t</TabularSection>
+\t\t\t<Form>ФормаДокумента</Form>
+\t\t</ChildObjects>
+\t</Document>
+</MetaDataObject>`;
+const op = X.objectPaths(doc);
+assert.strictEqual(op.kind, 'Document'); assert.strictEqual(op.name, 'Заявка');
+assert.deepStrictEqual(op.standard, ['Ref', 'DeletionMark', 'Date', 'Number', 'Posted']);
+assert.deepStrictEqual(op.attrs, ['Контрагент', 'Сумма']);
+assert.deepStrictEqual(op.tabular, [{ name: 'Товары', attrs: ['Номенклатура', 'Количество'] }]);
+const cat = X.objectPaths('<MetaDataObject><Catalog><Properties><Name>К</Name><Hierarchical>true</Hierarchical><HierarchyType>HierarchyFoldersAndItems</HierarchyType><Owners><xr:Item>Catalog.Х</xr:Item></Owners></Properties><ChildObjects/></Catalog></MetaDataObject>');
+assert.deepStrictEqual(cat.standard, ['Ref', 'DeletionMark', 'Code', 'Description', 'Parent', 'IsFolder', 'Owner']);
+assert.strictEqual(X.objectPaths(''), null);
+assert.strictEqual(X.objectPaths('<MetaDataObject/>'), null);
+ok('objectPaths: вид, стандартные реквизиты, реквизиты и табличные части; иерархия и владелец справочника');
+
+const fa = X.formAttributes(big);
+assert.deepStrictEqual(fa.map((a) => [a.name, a.main, a.columns.join(',')]), [['Объект', true, ''], ['Товары', false, 'НомерСтроки,Номенклатура,Количество']]);
+assert.strictEqual(fa[0].type, 'cfg:DocumentObject.Заявка');
+const fe = X.formAttributes(fs.readFileSync(path.join(__dirname, 'FormExt.xml'), 'utf8'));
+assert.deepStrictEqual(fe.map((a) => a.name), ['Объект', 'Товары'], 'атрибуты снимка BaseForm не дублируются');
+ok('formAttributes: реквизиты формы, главный, колонки таблиц; снимок BaseForm пропускается');
+
+const paths = X.dataPaths(fa, op);
+['Объект', 'Товары', 'Товары.Номенклатура', 'Объект.Number', 'Объект.Date', 'Объект.Контрагент', 'Объект.Товары', 'Объект.Товары.Количество'].forEach((x) => assert(paths.includes(x), x));
+assert(!paths.includes('Товары.Контрагент') && !paths.includes('Объект.Номенклатура'));
+assert.strictEqual(new Set(paths).size, paths.length, 'без повторов');
+assert.deepStrictEqual(X.dataPaths(fa, null).filter((p) => /^Объект\./.test(p)), [], 'без дескриптора — только реквизиты формы');
+ok('dataPaths: реквизиты формы, колонки, реквизиты и табличные части главного реквизита');
+
+assert.strictEqual(X.typeSpelling('СправочникСсылка.Контрагенты'), 'CatalogRef.Контрагенты');
+assert.strictEqual(X.typeSpelling('ДокументОбъект.Заявка'), 'DocumentObject.Заявка');
+assert.strictEqual(X.typeSpelling('СправочникСсылка.А | ДокументСсылка.Б'), 'CatalogRef.А|DocumentRef.Б');
+assert.strictEqual(X.typeSpelling('ОпределяемыйТип.Номенклатура'), 'DefinedType.Номенклатура');
+assert.strictEqual(X.typeSpelling('ТаблицаЗначений'), 'ValueTable');
+assert.strictEqual(X.typeSpelling('Строка(100)'), 'Строка(100)'); assert.strictEqual(X.typeSpelling('CatalogRef.Уже'), 'CatalogRef.Уже');
+ok('typeSpelling: русские виды метаданных переводятся в XML-имена, остальное не трогается');
+assert(X.META_KINDS.length === 10 && X.META_KINDS.every((k) => k.folder && k.refRu && k.ref));
 
 // ---- procedures
 assert.deepStrictEqual(X.procedureNames('&НаКлиенте\nПроцедура А(Х)\nКонецПроцедуры\n// Процедура Б()\nФункция В() Экспорт\nКонецФункции'), ['А', 'В']);

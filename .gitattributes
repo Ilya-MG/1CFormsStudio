@@ -1,0 +1,5 @@
+# Fixtures and sources are compared byte for byte in tests: never let git rewrite line endings.
+* text=auto eol=lf
+*.png binary
+*.vsix binary
+*.svg text eol=lf

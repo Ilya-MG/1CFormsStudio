@@ -1,17 +1,16 @@
 /* Responsiveness on a large form (≈1500 elements). Budgets are generous: they catch a regression to the
  * old behaviour (≈1.2 s per edit), not machine noise. */
-const fs = require('fs'), os = require('os'), path = require('path'), { pathToFileURL } = require('url'), assert = require('assert');
+const fs = require('fs'), assert = require('assert');
 const { chromium } = require('playwright');
-const { page } = require('./harness');
+const { tempPage } = require('./harness');
+const K = process.env.CI ? 3 : 1; // CI runners are slower than a workstation
 let n = 0; const ok = (t) => console.log('ok', ++n, t);
 (async () => {
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1400, height: 800 } });
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-  const htmlPath = path.join(os.tmpdir(), 'onec-forms-studio-perf-test.html');
-  fs.writeFileSync(htmlPath, page({ xmlFile: 'FormHuge.xml', csp: false }));
   const t0 = Date.now();
-  await p.goto(pathToFileURL(htmlPath).href);
+  await p.goto(tempPage('perf.html', { xmlFile: 'FormHuge.xml', csp: false }));
   await p.waitForSelector('.tree .row[data-id]', { timeout: 60000 });
   const firstRow = Date.now() - t0;
   await p.waitForFunction(() => window.__studio.S.perf.preview > 0, null, { timeout: 60000 });
@@ -20,7 +19,7 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   assert(rows < 120, 'в DOM только видимые строки, а не 1500: ' + rows);
   assert.strictEqual(await p.evaluate(() => window.__studio.S.rows.length), 1502);
   ok(`открытие: дерево через ${firstRow} мс, превью готово через ${total} мс, строк в DOM ${rows} из 1502`);
-  assert(firstRow < 2500, 'дерево слишком долго: ' + firstRow);
+  assert(firstRow < 2500 * K, 'дерево слишком долго: ' + firstRow);
 
   // an edit answers (tree and properties) long before the picture is redrawn
   const r = await p.evaluate(async () => {
@@ -33,7 +32,7 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
     return { sync: Math.round(sync), perf: st.S.perf };
   });
   ok(`правка: интерфейс отвечает за ${r.sync} мс (разбор ${r.perf.parse}, дерево+свойства ${r.perf.ui}), превью дорисовывается ${r.perf.preview} мс`);
-  assert(r.sync < 700, 'правка блокирует интерфейс: ' + r.sync + ' мс');
+  assert(r.sync < 700 * K, 'правка блокирует интерфейс: ' + r.sync + ' мс');
 
   // a handler rename does not redraw the form
   const h = await p.evaluate(async () => {
@@ -93,10 +92,9 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
     i.value = 'Поле12_'; i.dispatchEvent(new Event('input')); await new Promise((r) => setTimeout(r, 50));
     return { ms: Math.round(performance.now() - a), rows: window.__studio.S.rows.length };
   });
-  assert(f.rows > 20 && f.rows < 60 && f.ms < 400, JSON.stringify(f));
+  assert(f.rows > 20 && f.rows < 60 && f.ms < 400 * K, JSON.stringify(f));
   ok(`поиск по дереву: ${f.rows} строк за ${f.ms} мс`);
   assert.deepStrictEqual(errs, [], errs.join('\n'));
   await b.close();
-  fs.rmSync(htmlPath, { force: true });
   console.log('PERF PASSED');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

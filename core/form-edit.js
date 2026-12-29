@@ -104,23 +104,39 @@ function isItem(node) {
     return node.attrs.name != null && node.attrs.id != null && node.parent && node.parent.name === 'ChildItems';
 }
 
-/* Every named node with an id: items and their companions. */
-function collect(form) {
-    var byName = {};
-    (function walk(node) {
+/* Every named node with an id, in three spaces that do not meet: items (with their service nodes),
+ * attributes (with their columns) and commands. An item "Список" next to the attribute "Список" is the
+ * normal shape of a list form, and the validator treats the spaces apart for the same reason.
+ * The snapshot of an extension form (<BaseForm>) is nobody's own and is skipped.
+ * [LOCAL PATCH, see core/PATCHES.md] */
+function spaces(form) {
+    var sp = { item: {}, attr: {}, cmd: {} };
+    (function walk(node, space) {
         node.kids.forEach(function (k) {
-            if (k.attrs.name != null && k.attrs.id != null && !byName[k.attrs.name]) byName[k.attrs.name] = k;
-            walk(k);
+            if (k.name === 'BaseForm' && node === form) return;
+            var inner = space;
+            if (node === form && k.name === 'Attributes') inner = 'attr';
+            else if (node === form && k.name === 'Commands') inner = 'cmd';
+            if (k.attrs.name != null && k.attrs.id != null && !sp[inner][k.attrs.name]) sp[inner][k.attrs.name] = k;
+            walk(k, inner);
         });
-    })(form);
-    return byName;
+    })(form, 'item');
+    return sp;
 }
 
+/* Lookups by name: an item wins over an attribute or a command with the same name. */
+function collect(form) {
+    var sp = spaces(form), out = {};
+    [sp.cmd, sp.attr, sp.item].forEach(function (m) { Object.keys(m).forEach(function (n) { out[n] = m[n]; }); });
+    return out;
+}
+
+/* "Attribute:Имя" and "Command:Имя" reach an attribute or a command that an item of the same name hides. */
 function findElement(form, name) {
     if (!name || name === 'Form') return form;
-    var byName = collect(form);
-    var node = byName[name];
-    if (!node) throw new Error('В форме нет элемента «' + name + '».');
+    var prefixed = /^(Attribute|Command):(.+)$/.exec(name);
+    var node = prefixed ? spaces(form)[prefixed[1] === 'Attribute' ? 'attr' : 'cmd'][prefixed[2]] : collect(form)[name];
+    if (!node) throw new Error('В форме нет ' + (prefixed ? (prefixed[1] === 'Attribute' ? 'реквизита' : 'команды') : 'элемента') + ' «' + (prefixed ? prefixed[2] : name) + '».');
     return node;
 }
 
@@ -492,7 +508,7 @@ function addElement(xml, params) {
     if (!kind || !COMPANIONS[kind]) throw new Error('Передайте kind — вид элемента: ' + Object.keys(COMPANIONS).join(', ') + '.');
     var eol = eolOf(xml);
     var form = scan(xml);
-    if (collect(form)[name]) throw new Error('В форме уже есть элемент «' + name + '».');
+    if (spaces(form).item[name]) throw new Error('В форме уже есть элемент «' + name + '».');
     var anchorName = params.after || params.before;
     if (params.after && params.before) throw new Error('Укажите after или before, не оба.');
     var anchor = anchorName ? findElement(form, anchorName) : null;
@@ -575,9 +591,9 @@ function addElement(xml, params) {
  * attributes its fields show must still exist. Colliding ids are renumbered. */
 function restoreElementPlan(xml, sourceXml, name) {
     var form = scan(xml), sourceForm = scan(sourceXml);
-    var source = collect(sourceForm)[name];
+    var source = spaces(sourceForm).item[name];
     if (!source || !isItem(source)) return { reason: 'В эталоне нет элемента «' + name + '».' };
-    var byName = collect(form);
+    var byName = spaces(form).item;
     if (byName[name]) return { reason: 'Элемент «' + name + '» уже есть в форме.' };
     var parentNode = source.parent.parent;
     var parentName = parentNode === sourceForm ? 'Form' : parentNode.attrs.name;
@@ -632,7 +648,7 @@ function restoreElement(xml, sourceXml, params) {
     }
     /* Position: after the nearest earlier sibling that still exists, else
      * before the nearest later one, else at the end of the container. */
-    var siblings = source.parent.kids, at = siblings.indexOf(source), byName = collect(form);
+    var siblings = source.parent.kids, at = siblings.indexOf(source), byName = spaces(form).item;
     var anchor = null, after = true;
     for (var i = at - 1; i >= 0 && !anchor; i--) {
         var prev = byName[siblings[i].attrs.name];

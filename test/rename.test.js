@@ -1,7 +1,7 @@
 /* Rename (F2), the list of leftover mentions, missing-handler warnings and the jump from the module — in Chromium. */
-const fs = require('fs'), os = require('os'), path = require('path'), { pathToFileURL } = require('url'), assert = require('assert');
+const fs = require('fs'), assert = require('assert');
 const { chromium } = require('playwright');
-const { page } = require('./harness');
+const { tempPage } = require('./harness');
 const row = (name) => `.tree .row[data-id]:has(> .nm:text-is("${name}"))`;
 const names = (p) => p.$$eval('.tree .row > .nm, .tree .row > input.rename', (els) => els.map((e) => e.textContent || e.value));
 const doc = (p) => p.evaluate(() => window.__doc);
@@ -13,9 +13,7 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   const p = await b.newPage({ viewport: { width: 1400, height: 860 } });
   const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   await p.addInitScript(() => { document.addEventListener('securitypolicyviolation', (e) => { (window.__csp = window.__csp || []).push(e.violatedDirective); }); });
-  const htmlPath = path.join(os.tmpdir(), 'onec-forms-studio-rename-test.html');
-  fs.writeFileSync(htmlPath, page({}));
-  await p.goto(pathToFileURL(htmlPath).href);
+  await p.goto(tempPage('rn.html', {}));
   await p.waitForSelector('.tree .row[data-id]');
   await p.waitForFunction(() => window.__studio.S.procsLoaded);
   const settle = () => p.waitForFunction(() => !window.__studio.S.busy);
@@ -129,6 +127,5 @@ let n = 0; const ok = (t) => console.log('ok', ++n, t);
   assert.deepStrictEqual(errs, [], errs.join('\n'));
   ok('нарушений CSP и ошибок консоли нет');
   await b.close();
-  fs.rmSync(htmlPath, { force: true });
   console.log('RENAME PASSED');
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });
